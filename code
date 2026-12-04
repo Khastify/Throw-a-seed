@@ -1,4 +1,4 @@
--- KHASTIFY // AUTO TRAIN + AUTO THROW V4
+-- KHASTIFY // AUTO TRAIN + AUTO THROW V5
 -- Standalone, GUI-driven automation. Executor mouse APIs may vary.
 local Players = game:GetService('Players')
 local RunService = game:GetService('RunService')
@@ -21,7 +21,7 @@ local function connect(signal, fn)
 end
 
 local gui = Instance.new('ScreenGui')
-gui.Name = 'KhastifyTrainThrowV4'
+gui.Name = 'KhastifyTrainThrowV5'
 gui.IgnoreGuiInset = true
 gui.ResetOnSpawn = false
 gui.DisplayOrder = 9999
@@ -64,10 +64,10 @@ corner(side,17)
 create('Frame',{Position=UDim2.new(1,-18,0,0),Size=UDim2.new(0,18,1,0),BackgroundColor3=C.side,BorderSizePixel=0},side)
 create('Frame',{Position=UDim2.new(1,-1,0,0),Size=UDim2.new(0,1,1,0),BackgroundColor3=C.border,BorderSizePixel=0},side)
 label(side,'KHASTIFY',24,30,140,25,16,true)
-label(side,'auto tools v4',24,56,140,19,11,false,C.muted)
+label(side,'auto tools v5',24,56,140,19,11,false,C.muted)
 label(side,'TRAIN  /  THROW',24,104,140,18,10,true,C.purple)
 label(side,'STANDALONE',24,127,140,18,10,false,C.muted)
-label(side,'V4  •  2026',24,240,140,18,10,false,C.muted)
+label(side,'V5  •  2026',24,240,140,18,10,false,C.muted)
 local main=create('Frame',{
     Name='Content',Position=UDim2.fromOffset(174,0),Size=UDim2.new(1,-174,1,0),
     BackgroundTransparency=1
@@ -141,36 +141,38 @@ stopButton.MouseButton1Click:Connect(function()
     setStatus('Both automations stopped.')
 end)
 
--- Drag from anywhere on the sidebar or the top header of the content area.
--- Listen globally so TextLabels and other child GUI elements do not swallow drag starts.
+-- Reliable direct-input dragging; a transparent header captures the drag gesture.
+local dragHandle=create('TextButton',{
+    Name='DragHandle',Position=UDim2.fromOffset(0,0),Size=UDim2.fromOffset(174,96),
+    BackgroundTransparency=1,Text='',AutoButtonColor=false,Active=true,ZIndex=20
+},side)
+local topDrag=create('TextButton',{
+    Name='TopDrag',Position=UDim2.fromOffset(0,0),Size=UDim2.new(1,-43,0,49),
+    BackgroundTransparency=1,Text='',AutoButtonColor=false,Active=true,ZIndex=20
+},main)
 local dragging=false
-local dragStart, panelStart
-local function inRect(p, obj)
-    local xy, sz=obj.AbsolutePosition,obj.AbsoluteSize
-    return p.X>=xy.X and p.X<=xy.X+sz.X and p.Y>=xy.Y and p.Y<=xy.Y+sz.Y
+local dragStart, panelStart, dragInput
+local function beginDrag(input)
+    if input.UserInputType~=Enum.UserInputType.MouseButton1 and input.UserInputType~=Enum.UserInputType.Touch then return end
+    dragging=true
+    dragStart=input.Position
+    panelStart=panel.Position
+    dragInput=input
 end
-connect(UIS.InputBegan,function(input,processed)
-    if input.UserInputType~=Enum.UserInputType.MouseButton1 then return end
-    local p=UIS:GetMouseLocation()
-    local overSidebar=inRect(p,side)
-    local overHeader=inRect(p,panel) and p.Y<=panel.AbsolutePosition.Y+49
-    if (overSidebar or overHeader) and not inRect(p,close) then
-        dragging=true
-        dragStart=p
-        panelStart=panel.Position
-    end
-end)
+for _, handle in ipairs({dragHandle,topDrag}) do
+    connect(handle.InputBegan,beginDrag)
+    connect(handle.InputEnded,function(input)
+        if input.UserInputType==Enum.UserInputType.MouseButton1 or input.UserInputType==Enum.UserInputType.Touch then dragging=false end
+    end)
+end
 connect(UIS.InputEnded,function(input)
-    if input.UserInputType==Enum.UserInputType.MouseButton1 then
-        dragging=false
-    end
+    if input.UserInputType==Enum.UserInputType.MouseButton1 or input.UserInputType==Enum.UserInputType.Touch then dragging=false end
 end)
 connect(UIS.InputChanged,function(input)
-    if dragging and input.UserInputType==Enum.UserInputType.MouseMovement and dragStart then
-        local d=UIS:GetMouseLocation()-dragStart
-        panel.Position=UDim2.new(panelStart.X.Scale,panelStart.X.Offset+d.X,
-            panelStart.Y.Scale,panelStart.Y.Offset+d.Y)
-    end
+    if not dragging or not dragStart then return end
+    if input.UserInputType~=Enum.UserInputType.MouseMovement and input.UserInputType~=Enum.UserInputType.Touch then return end
+    local d=input.Position-dragStart
+    panel.Position=UDim2.new(panelStart.X.Scale,panelStart.X.Offset+d.X,panelStart.Y.Scale,panelStart.Y.Offset+d.Y)
 end)
 close.MouseButton1Click:Connect(function()
     if type(_G.KHASTIFY_TRAIN_THROW_STOP)=='function' then _G.KHASTIFY_TRAIN_THROW_STOP() end
@@ -214,7 +216,13 @@ end
 
 -- Potassium builds differ. Prefer executor mouse movement/click, then Roblox VIM.
 -- A return value means the API was invoked, not that the game accepted the click.
+local function safePoint(pos)
+    if typeof(pos) ~= 'Vector2' then return false end
+    local size=workspace.CurrentCamera and workspace.CurrentCamera.ViewportSize
+    return size and pos.X >= 12 and pos.Y >= 12 and pos.X < size.X-12 and pos.Y < size.Y-12
+end
 local function clickAt(pos)
+    if not safePoint(pos) then return false, 'unsafe screen position' end
     local x,y = math.floor(pos.X), math.floor(pos.Y)
     if type(mousemoveabs) == 'function' and type(mouse1press) == 'function' and type(mouse1release) == 'function' then
         local ok = pcall(function()
@@ -243,7 +251,7 @@ local function clickAt(pos)
 end
 local clickBusy = false
 local function queueClick(pos, what)
-    if clickBusy then return false end
+    if clickBusy or not safePoint(pos) then return false end
     clickBusy = true
     task.spawn(function()
         local ok, method = clickAt(pos)
@@ -324,7 +332,12 @@ local function findTrainPrompt(objects)
             local n = o.Name:lower()
             if n:find('circle') or n:find('prompt') or n:find('train') or n:find('click') then score += 3 end
             -- Don't click broad HUD panels just because they are purple.
-            if score >= 6 and (not bestScore or score > bestScore) then
+            -- Reject offscreen, origin, or generic static HUD candidates.
+            local cp=center(o)
+            local candidateName=n:find('circle') or n:find('prompt') or n:find('train') or n:find('click')
+            local hasImage=o:IsA('ImageLabel') or o:IsA('ImageButton')
+            if safePoint(cp) and score >= 8 and (hasImage or candidateName)
+                and (not bestScore or score > bestScore) then
                 best, bestScore = o, score
             end
         end
@@ -409,4 +422,4 @@ _G.KHASTIFY_TRAIN_THROW_STOP = function()
     for _, c in ipairs(connections) do pcall(function() c:Disconnect() end) end
     pcall(function() gui:Destroy() end)
 end
-print('[KHASTIFY] Auto Train + Auto Throw V4 loaded')
+print('[KHASTIFY] Auto Train + Auto Throw V5 loaded')
