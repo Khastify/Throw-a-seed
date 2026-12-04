@@ -1,4 +1,4 @@
--- KHASTIFY // AUTO TRAIN + AUTO THROW V6
+-- KHASTIFY // AUTO TRAIN + AUTO THROW V7
 -- Standalone, GUI-driven automation. Executor mouse APIs may vary.
 local Players = game:GetService('Players')
 local RunService = game:GetService('RunService')
@@ -21,7 +21,7 @@ local function connect(signal, fn)
 end
 
 local gui = Instance.new('ScreenGui')
-gui.Name = 'KhastifyTrainThrowV6'
+gui.Name = 'KhastifyTrainThrowV7'
 gui.IgnoreGuiInset = true
 gui.ResetOnSpawn = false
 gui.DisplayOrder = 9999
@@ -64,10 +64,10 @@ corner(side,17)
 create('Frame',{Position=UDim2.new(1,-18,0,0),Size=UDim2.new(0,18,1,0),BackgroundColor3=C.side,BorderSizePixel=0},side)
 create('Frame',{Position=UDim2.new(1,-1,0,0),Size=UDim2.new(0,1,1,0),BackgroundColor3=C.border,BorderSizePixel=0},side)
 label(side,'KHASTIFY',24,30,140,25,16,true)
-label(side,'auto tools v6',24,56,140,19,11,false,C.muted)
+label(side,'auto tools v7',24,56,140,19,11,false,C.muted)
 label(side,'TRAIN  /  THROW',24,104,140,18,10,true,C.purple)
 label(side,'STANDALONE',24,127,140,18,10,false,C.muted)
-label(side,'V6  •  2026',24,240,140,18,10,false,C.muted)
+label(side,'V7  •  2026',24,240,140,18,10,false,C.muted)
 local main=create('Frame',{
     Name='Content',Position=UDim2.fromOffset(174,0),Size=UDim2.new(1,-174,1,0),
     BackgroundTransparency=1
@@ -334,6 +334,13 @@ local function isPurplePrompt(o)
     if cp.X<view.X*.23 or cp.X>view.X*.82 or cp.Y<view.Y*.16 or cp.Y>view.Y*.78 then return false end
     return true
 end
+-- Aim slightly below the selected GUI object's center: the prompt artwork is
+-- nested inside its circular background and V6 was striking its upper edge.
+local function trainCircleCenter(o)
+    local p = center(o)
+    local size = o.AbsoluteSize
+    return Vector2.new(p.X, p.Y + math.min(size.Y * 0.17, 19))
+end
 local function findTrainPrompt(objects)
     local best,bestScore=nil,-1
     local badges={}
@@ -429,7 +436,7 @@ connect(RunService.RenderStepped, function(dt)
             trackedTrain, trainClickedAt = prompt, 0
         end
         if trackedTrain and trainClickedAt == 0 and now - lastTrainTry > .3 then
-            if queueClick(center(trackedTrain), 'training circle') then
+            if queueClick(trainCircleCenter(trackedTrain), 'training circle') then
                 trainClickedAt, lastTrainTry = now, now
             end
         elseif trackedTrain and trainClickedAt > 0 and now - trainClickedAt > .8 then
@@ -445,4 +452,4 @@ _G.KHASTIFY_TRAIN_THROW_STOP = function()
     for _, c in ipairs(connections) do pcall(function() c:Disconnect() end) end
     pcall(function() gui:Destroy() end)
 end
-print('[KHASTIFY] Auto Train + Auto Throw V6 loaded')
+print('[KHASTIFY] Auto Train + Auto Throw V7 loaded')
