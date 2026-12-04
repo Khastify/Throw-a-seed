@@ -1,8 +1,5 @@
--- KHASTIFY // AUTO TRAIN + AUTO THROW V1
--- GUI-based automation. Requires executor support for mouse input.
--- Auto Throw: calibrate meter TOP and BOTTOM using the two buttons.
--- Auto Train: searches visible purple GUI buttons/prompts.
-
+-- KHASTIFY // AUTO TRAIN + AUTO THROW V3
+-- Standalone, GUI-driven automation. Executor mouse APIs may vary.
 local Players = game:GetService('Players')
 local RunService = game:GetService('RunService')
 local UIS = game:GetService('UserInputService')
@@ -10,253 +7,394 @@ local VIM = game:GetService('VirtualInputManager')
 local LP = Players.LocalPlayer
 local PG = LP:WaitForChild('PlayerGui')
 
-if _G.KHASTIFY_AUTO_TRAIN_THROW_CLEANUP then pcall(_G.KHASTIFY_AUTO_TRAIN_THROW_CLEANUP) end
-
-local active = true
-local trainOn, throwOn = false, false
-local meterTop, meterBottom
-local calibration = nil
-local lastTrain, lastThrow, lastReplay = 0, 0, 0
-local throwing = false
-local lastMeterSeen = 0
-local gui = Instance.new('ScreenGui')
-gui.Name = 'KhastifyAutoTrainThrow'
-gui.ResetOnSpawn = false
-gui.IgnoreGuiInset = true
-gui.DisplayOrder = 900
-local parent = (gethui and gethui()) or PG
-gui.Parent = parent
-
-local panel = Instance.new('Frame')
-panel.Size = UDim2.fromOffset(310, 252)
-panel.Position = UDim2.new(0.5, -155, 0.5, -126)
-panel.BackgroundColor3 = Color3.fromRGB(17, 17, 25)
-panel.BorderSizePixel = 0
-panel.Active = true
-panel.Draggable = true
-panel.Parent = gui
-Instance.new('UICorner', panel).CornerRadius = UDim.new(0, 12)
-local stroke = Instance.new('UIStroke', panel)
-stroke.Color = Color3.fromRGB(157, 91, 255)
-stroke.Thickness = 2
-
-local function label(txt, y, height, size)
-    local t = Instance.new('TextLabel')
-    t.BackgroundTransparency = 1
-    t.Position = UDim2.fromOffset(14, y)
-    t.Size = UDim2.new(1, -28, 0, height)
-    t.Font = Enum.Font.Gotham
-    t.TextSize = size or 12
-    t.TextColor3 = Color3.fromRGB(210, 205, 225)
-    t.TextXAlignment = Enum.TextXAlignment.Left
-    t.TextWrapped = true
-    t.Text = txt
-    t.Parent = panel
-    return t
-end
-local title = label('KHASTIFY // AUTO TRAIN + THROW', 10, 26, 16)
-title.Font = Enum.Font.GothamBold
-title.TextColor3 = Color3.fromRGB(200, 163, 255)
-local status = label('Idle. Calibrate the throw meter before enabling Auto Throw.', 208, 36, 11)
-
-local function button(txt, x, y, w, h, callback)
-    local b = Instance.new('TextButton')
-    b.Position = UDim2.fromOffset(x, y)
-    b.Size = UDim2.fromOffset(w, h)
-    b.BackgroundColor3 = Color3.fromRGB(41, 34, 57)
-    b.TextColor3 = Color3.fromRGB(240, 235, 250)
-    b.Font = Enum.Font.GothamBold
-    b.TextSize = 12
-    b.Text = txt
-    b.BorderSizePixel = 0
-    b.Parent = panel
-    Instance.new('UICorner', b).CornerRadius = UDim.new(0, 7)
-    b.MouseButton1Click:Connect(function() callback(b) end)
-    return b
-end
-
-local trainButton = button('AUTO TRAIN: OFF', 14, 47, 282, 36, function(b)
-    trainOn = not trainOn
-    b.Text = 'AUTO TRAIN: ' .. (trainOn and 'ON' or 'OFF')
-    b.BackgroundColor3 = trainOn and Color3.fromRGB(100, 55, 175) or Color3.fromRGB(41, 34, 57)
-    status.Text = trainOn and 'Watching for purple training prompts.' or 'Auto Train disabled.'
-end)
-local throwButton = button('AUTO THROW: OFF', 14, 90, 282, 36, function(b)
-    if not throwOn and (not meterTop or not meterBottom) then
-        status.Text = 'Set meter TOP and BOTTOM first.'
-        return
-    end
-    throwOn = not throwOn
-    throwing = false
-    b.Text = 'AUTO THROW: ' .. (throwOn and 'ON' or 'OFF')
-    b.BackgroundColor3 = throwOn and Color3.fromRGB(100, 55, 175) or Color3.fromRGB(41, 34, 57)
-    status.Text = throwOn and 'Watching for the white slider.' or 'Auto Throw disabled.'
-end)
-button('SET METER TOP', 14, 137, 135, 34, function()
-    calibration = 'top'
-    status.Text = 'Click the TOP CENTER of the throw meter in the game.'
-end)
-button('SET METER BOTTOM', 161, 137, 135, 34, function()
-    calibration = 'bottom'
-    status.Text = 'Click the BOTTOM CENTER of the throw meter in the game.'
-end)
-button('STOP BOTH', 14, 179, 282, 26, function()
-    trainOn, throwOn, throwing = false, false, false
-    trainButton.Text, throwButton.Text = 'AUTO TRAIN: OFF', 'AUTO THROW: OFF'
-    trainButton.BackgroundColor3 = Color3.fromRGB(41, 34, 57)
-    throwButton.BackgroundColor3 = Color3.fromRGB(41, 34, 57)
-    status.Text = 'Both automations stopped.'
-end)
-
+if type(_G.KHASTIFY_TRAIN_THROW_STOP) == 'function' then pcall(_G.KHASTIFY_TRAIN_THROW_STOP) end
+local alive, trainEnabled, throwEnabled = true, false, false
+local trackedTrain, trainClickedAt, lastTrainTry = nil, 0, 0
+local lastThrowTry, lastReplayTry, meterWasVisible = 0, 0, false
+local thrownThisMeter, replayPending = false, false
+local lastSliderY, lastSliderTime = nil, 0
+local lastStatus = ''
 local connections = {}
-local function bind(sig, fn)
-    local c = sig:Connect(fn)
-    table.insert(connections, c)
+local function connect(signal, fn)
+    local c = signal:Connect(fn)
+    connections[#connections+1] = c
 end
-local function visible(obj)
-    if not obj:IsA('GuiObject') or not obj.Visible or obj.AbsoluteSize.X <= 1 or obj.AbsoluteSize.Y <= 1 then return false end
-    local p = obj.Parent
-    while p and p ~= PG and p ~= parent do
+
+local gui = Instance.new('ScreenGui')
+gui.Name = 'KhastifyTrainThrowV3'
+gui.IgnoreGuiInset = true
+gui.ResetOnSpawn = false
+gui.DisplayOrder = 9999
+local root = (type(gethui) == 'function' and gethui()) or PG
+gui.Parent = root
+
+-- Universal HUB-inspired dark sidebar, typography, and electric-purple accents.
+local C = {
+    bg=Color3.fromRGB(9,10,15), side=Color3.fromRGB(8,9,13),
+    card=Color3.fromRGB(17,18,25), hover=Color3.fromRGB(23,24,34),
+    selected=Color3.fromRGB(27,21,42), border=Color3.fromRGB(32,33,45),
+    text=Color3.fromRGB(240,239,247), muted=Color3.fromRGB(142,143,161),
+    purple=Color3.fromRGB(157,91,255), green=Color3.fromRGB(103,215,153)
+}
+local function create(class, props, parent)
+    local o=Instance.new(class)
+    for k,v in pairs(props) do o[k]=v end
+    o.Parent=parent
+    return o
+end
+local function corner(o,r) create('UICorner',{CornerRadius=UDim.new(0,r)},o) end
+local function label(parent,str,x,y,w,h,size,bold,color)
+    return create('TextLabel',{
+        BackgroundTransparency=1,Position=UDim2.fromOffset(x,y),Size=UDim2.fromOffset(w,h),
+        Text=str,Font=bold and Enum.Font.GothamBold or Enum.Font.Gotham,
+        TextSize=size,TextColor3=color or C.text,TextXAlignment=Enum.TextXAlignment.Left,
+        TextYAlignment=Enum.TextYAlignment.Center,TextTruncate=Enum.TextTruncate.AtEnd
+    },parent)
+end
+local panel=create('Frame',{
+    Name='Window',Size=UDim2.fromOffset(510,274),Position=UDim2.new(.5,-255,.5,-137),
+    BackgroundColor3=C.bg,BorderSizePixel=0,ClipsDescendants=true,Active=true
+},gui)
+corner(panel,17)
+create('UIStroke',{Color=C.purple,Thickness=1.7,ApplyStrokeMode=Enum.ApplyStrokeMode.Border},panel)
+local side=create('Frame',{
+    Name='Sidebar',Size=UDim2.fromOffset(174,274),BackgroundColor3=C.side,BorderSizePixel=0
+},panel)
+corner(side,17)
+create('Frame',{Position=UDim2.new(1,-18,0,0),Size=UDim2.new(0,18,1,0),BackgroundColor3=C.side,BorderSizePixel=0},side)
+create('Frame',{Position=UDim2.new(1,-1,0,0),Size=UDim2.new(0,1,1,0),BackgroundColor3=C.border,BorderSizePixel=0},side)
+label(side,'KHASTIFY',24,30,140,25,16,true)
+label(side,'auto tools v3',24,56,140,19,11,false,C.muted)
+label(side,'TRAIN  /  THROW',24,104,140,18,10,true,C.purple)
+label(side,'STANDALONE',24,127,140,18,10,false,C.muted)
+label(side,'V3  •  2026',24,240,140,18,10,false,C.muted)
+local main=create('Frame',{
+    Name='Content',Position=UDim2.fromOffset(174,0),Size=UDim2.new(1,-174,1,0),
+    BackgroundTransparency=1
+},panel)
+label(main,'automation',21,15,235,31,18,true)
+local close=create('TextButton',{
+    Position=UDim2.new(1,-35,0,15),Size=UDim2.fromOffset(24,25),
+    BackgroundTransparency=1,Text='×',Font=Enum.Font.GothamMedium,
+    TextSize=24,TextColor3=C.muted
+},main)
+local status=label(main,'Ready. Waiting for a minigame.',21,220,290,43,11,false,C.muted)
+status.TextWrapped=true
+status.TextTruncate=Enum.TextTruncate.None
+status.TextYAlignment=Enum.TextYAlignment.Top
+local function setStatus(msg)
+    if msg~=lastStatus then lastStatus=msg;status.Text=msg end
+end
+local function button(title,y,callback)
+    local b=create('TextButton',{
+        Position=UDim2.fromOffset(21,y),Size=UDim2.fromOffset(293,43),
+        BackgroundColor3=C.card,BorderSizePixel=0,Text='',AutoButtonColor=false
+    },main)
+    corner(b,9)
+    create('UIStroke',{Color=C.border,Thickness=1},b)
+    local t=label(b,title,13,0,205,43,12,true)
+    local badge=label(b,'OFF',245,0,39,43,11,true,C.muted)
+    badge.TextXAlignment=Enum.TextXAlignment.Right
+    b.MouseEnter:Connect(function() b.BackgroundColor3=C.hover end)
+    b.MouseLeave:Connect(function() b.BackgroundColor3=b:GetAttribute('On') and C.selected or C.card end)
+    b.MouseButton1Click:Connect(function() callback(b) end)
+    return b,badge
+end
+local function styleToggle(b,enabled,name)
+    b:SetAttribute('On',enabled)
+    b.BackgroundColor3=enabled and C.selected or C.card
+    local badge=b:FindFirstChild('TextLabel')
+    -- The first label is the feature title; the second is the ON/OFF badge.
+    local labels={}
+    for _,v in ipairs(b:GetChildren()) do if v:IsA('TextLabel') then labels[#labels+1]=v end end
+    table.sort(labels,function(a,z) return a.Position.X.Offset<z.Position.X.Offset end)
+    if labels[2] then
+        labels[2].Text=enabled and 'ON' or 'OFF'
+        labels[2].TextColor3=enabled and C.purple or C.muted
+    end
+end
+local trainButton=button('AUTO TRAIN',58,function(b)
+    trainEnabled=not trainEnabled
+    trackedTrain,trainClickedAt,lastTrainTry=nil,0,0
+    styleToggle(b,trainEnabled,'AUTO TRAIN')
+    setStatus(trainEnabled and 'Auto Train: waiting for purple circle.' or 'Auto Train disabled.')
+end)
+local throwButton=button('AUTO THROW',107,function(b)
+    throwEnabled=not throwEnabled
+    thrownThisMeter,replayPending,meterWasVisible=false,false,false
+    lastSliderY=nil
+    styleToggle(b,throwEnabled,'AUTO THROW')
+    setStatus(throwEnabled and 'Auto Throw: scanning for power meter.' or 'Auto Throw disabled.')
+end)
+local stopButton=create('TextButton',{
+    Position=UDim2.fromOffset(21,159),Size=UDim2.fromOffset(293,39),
+    BackgroundColor3=C.selected,BorderSizePixel=0,Text='STOP BOTH',
+    TextColor3=C.purple,Font=Enum.Font.GothamBold,TextSize=12
+},main)
+corner(stopButton,9)
+create('UIStroke',{Color=C.purple,Thickness=1},stopButton)
+stopButton.MouseButton1Click:Connect(function()
+    trainEnabled,throwEnabled=false,false
+    trackedTrain,thrownThisMeter,replayPending=nil,false,false
+    styleToggle(trainButton,false,'AUTO TRAIN')
+    styleToggle(throwButton,false,'AUTO THROW')
+    setStatus('Both automations stopped.')
+end)
+
+local dragging,dragStart,panelStart=false,nil,nil
+connect(panel.InputBegan,function(input)
+    if input.UserInputType==Enum.UserInputType.MouseButton1 then
+        local p=UIS:GetMouseLocation()
+        if p.Y<=panel.AbsolutePosition.Y+48 then
+            dragging,dragStart,panelStart=true,p,panel.Position
+        end
+    end
+end)
+connect(UIS.InputEnded,function(input)
+    if input.UserInputType==Enum.UserInputType.MouseButton1 then dragging=false end
+end)
+connect(UIS.InputChanged,function(input)
+    if dragging and input.UserInputType==Enum.UserInputType.MouseMovement then
+        local d=UIS:GetMouseLocation()-dragStart
+        panel.Position=UDim2.new(panelStart.X.Scale,panelStart.X.Offset+d.X,
+            panelStart.Y.Scale,panelStart.Y.Offset+d.Y)
+    end
+end)
+close.MouseButton1Click:Connect(function()
+    if type(_G.KHASTIFY_TRAIN_THROW_STOP)=='function' then _G.KHASTIFY_TRAIN_THROW_STOP() end
+end)
+
+local function visible(o)
+    if not o:IsA('GuiObject') or not o.Visible then return false end
+    if o.AbsoluteSize.X < 2 or o.AbsoluteSize.Y < 2 then return false end
+    local p = o.Parent
+    while p do
         if p:IsA('GuiObject') and not p.Visible then return false end
+        if p:IsA('ScreenGui') and not p.Enabled then return false end
         p = p.Parent
     end
     return true
 end
-local function center(obj)
-    return obj.AbsolutePosition + obj.AbsoluteSize / 2
-end
-local function clickXY(x, y)
-    local ok = pcall(function()
-        VIM:SendMouseButtonEvent(x, y, 0, true, game, 0)
-        VIM:SendMouseButtonEvent(x, y, 0, false, game, 0)
-    end)
-    return ok
-end
-local function clickGui(obj)
-    local c = center(obj)
-    return clickXY(math.floor(c.X), math.floor(c.Y))
+local function center(o)
+    return o.AbsolutePosition + o.AbsoluteSize * .5
 end
 local function purple(c)
-    local r, g, b = c.R * 255, c.G * 255, c.B * 255
-    return r > 65 and b > 105 and b > r * 1.10 and b > g * 1.35
+    local r,g,b = c.R,c.G,c.B
+    return b > .35 and r > .22 and b > g * 1.30 and r > g * 1.12
 end
-local function isOwn(obj)
-    return obj:IsDescendantOf(gui)
+local function brightWhite(c)
+    return math.min(c.R,c.G,c.B) > .77
 end
-
-bind(UIS.InputBegan, function(input, processed)
-    if not calibration or input.UserInputType ~= Enum.UserInputType.MouseButton1 then return end
-    local p = UIS:GetMouseLocation()
-    local mode = calibration
-    calibration = nil
-    if mode == 'top' then meterTop = p else meterBottom = p end
-    if meterTop and meterBottom then
-        status.Text = string.format('Meter calibrated: top Y=%d, bottom Y=%d.', meterTop.Y, meterBottom.Y)
-    else
-        status.Text = 'Point saved. Calibrate the other end of the meter.'
-    end
-end)
-
-local function allGui()
-    local result = {}
-    for _, root in ipairs({PG, parent}) do
-        if root then
-            for _, obj in ipairs(root:GetDescendants()) do
-                if obj:IsA('GuiObject') and not isOwn(obj) and visible(obj) then
-                    result[#result+1] = obj
+local function gather()
+    local objects, seen = {}, {}
+    for _, holder in ipairs({PG, root}) do
+        if holder then
+            for _, obj in ipairs(holder:GetDescendants()) do
+                if not seen[obj] and obj:IsA('GuiObject') and not obj:IsDescendantOf(gui) and visible(obj) then
+                    seen[obj] = true
+                    objects[#objects+1] = obj
                 end
             end
         end
     end
-    return result
+    return objects
 end
+
+-- Potassium builds differ. Prefer executor mouse movement/click, then Roblox VIM.
+-- A return value means the API was invoked, not that the game accepted the click.
+local function clickAt(pos)
+    local x,y = math.floor(pos.X), math.floor(pos.Y)
+    if type(mousemoveabs) == 'function' and type(mouse1press) == 'function' and type(mouse1release) == 'function' then
+        local ok = pcall(function()
+            mousemoveabs(x,y)
+            task.wait(.025)
+            mouse1press()
+            task.wait(.045)
+            mouse1release()
+        end)
+        if ok then return true, 'executor press/release' end
+    end
+    if type(mousemoveabs) == 'function' and type(mouse1click) == 'function' then
+        local ok = pcall(function()
+            mousemoveabs(x,y)
+            task.wait(.025)
+            mouse1click()
+        end)
+        if ok then return true, 'executor click' end
+    end
+    local ok = pcall(function()
+        VIM:SendMouseButtonEvent(x,y,0,true,game,0)
+        task.wait(.045)
+        VIM:SendMouseButtonEvent(x,y,0,false,game,0)
+    end)
+    return ok, ok and 'VIM' or 'no supported input'
+end
+local clickBusy = false
+local function queueClick(pos, what)
+    if clickBusy then return false end
+    clickBusy = true
+    task.spawn(function()
+        local ok, method = clickAt(pos)
+        if alive then
+            setStatus((ok and 'Sent ' or 'Failed ') .. what .. ' [' .. method .. '].')
+        end
+        clickBusy = false
+    end)
+    return true
+end
+
 local function findReplay(objects)
     for _, obj in ipairs(objects) do
-        if obj:IsA('TextButton') and obj.Text:lower():find('throw%s*again') then return obj end
-        if obj:IsA('TextLabel') and obj.Text:lower():find('throw%s*again') then
-            local p = obj.Parent
-            if p and p:IsA('GuiButton') then return p end
+        if (obj:IsA('TextLabel') or obj:IsA('TextButton')) then
+            local s = obj.Text:lower():gsub('%s+', ' ')
+            if s:find('throw again',1,true) then
+                local target = obj
+                for _ = 1, 4 do
+                    if target:IsA('GuiButton') then break end
+                    local p = target.Parent
+                    if not p or not p:IsA('GuiObject') then break end
+                    target = p
+                end
+                return target
+            end
         end
     end
 end
-local function findSlider(objects)
-    if not meterTop or not meterBottom then return nil end
-    local x = (meterTop.X + meterBottom.X) / 2
-    local y1, y2 = math.min(meterTop.Y, meterBottom.Y), math.max(meterTop.Y, meterBottom.Y)
-    local best, score = nil, math.huge
-    for _, obj in ipairs(objects) do
-        local sz, pos = obj.AbsoluteSize, obj.AbsolutePosition
-        local c = center(obj)
-        if sz.X >= 6 and sz.X <= 110 and sz.Y >= 2 and sz.Y <= 26
-            and sz.X > sz.Y * 1.35 and math.abs(c.X-x) < 55
-            and c.Y >= y1-10 and c.Y <= y2+10 then
-            local col = obj.BackgroundColor3
-            local brightness = math.min(col.R, col.G, col.B)
-            if obj.BackgroundTransparency < 0.65 and brightness > 0.75 then
-                local s = math.abs(c.X-x) + sz.Y * 0.5
-                if s < score then best, score = obj, s end
+
+-- Find vertical meter by geometry and a moving, white horizontal marker.
+-- We avoid fixed screen coordinates and manual top/bottom calibration.
+local function findMeter(objects)
+    local best, bestScore
+    for _, bar in ipairs(objects) do
+        local bs = bar.AbsoluteSize
+        if bs.Y >= 90 and bs.Y <= 800 and bs.X >= 9 and bs.X <= 135
+            and bs.Y >= bs.X * 2.2 then
+            local bp = bar.AbsolutePosition
+            for _, marker in ipairs(objects) do
+                if marker ~= bar then
+                    local ms = marker.AbsoluteSize
+                    local mp = center(marker)
+                    if ms.X >= 7 and ms.X <= 140 and ms.Y >= 2 and ms.Y <= 27
+                        and ms.X >= ms.Y * 1.3
+                        and mp.X >= bp.X - 25 and mp.X <= bp.X + bs.X + 25
+                        and mp.Y >= bp.Y - 7 and mp.Y <= bp.Y + bs.Y + 7
+                        and marker.BackgroundTransparency < .7 and brightWhite(marker.BackgroundColor3) then
+                        local score = (bs.Y / math.max(bs.X,1)) * 3
+                            - math.abs(mp.X - (bp.X + bs.X*.5))*.12
+                            - math.abs(ms.X - bs.X)*.035
+                        if marker:IsDescendantOf(bar) then score += 25 end
+                        if bar.BackgroundTransparency < .9 then score += 3 end
+                        if not bestScore or score > bestScore then
+                            best, bestScore = {bar=bar, marker=marker}, score
+                        end
+                    end
+                end
             end
         end
     end
     return best
 end
 
-local accumulator = 0
-bind(RunService.RenderStepped, function(dt)
-    if not active or (not trainOn and not throwOn) then return end
-    accumulator += dt
-    if accumulator < 1/30 then return end
-    accumulator = 0
-    local now = os.clock()
-    local objects = allGui()
-    if throwOn then
-        local replay = findReplay(objects)
-        if replay then
-            throwing = false
-            if now-lastReplay > 1.25 then
-                if clickGui(replay) then
-                    lastReplay = now
-                    status.Text = 'Clicked Throw Again; waiting for meter.'
-                end
+local function findTrainPrompt(objects)
+    local best, bestScore
+    for _, o in ipairs(objects) do
+        local s = o.AbsoluteSize
+        local ratio = s.X / math.max(s.Y,1)
+        if s.X >= 18 and s.X <= 165 and s.Y >= 18 and s.Y <= 165
+            and ratio >= .62 and ratio <= 1.55 then
+            local score = 0
+            if o.BackgroundTransparency < .95 and purple(o.BackgroundColor3) then score += 6 end
+            if o:IsA('ImageLabel') or o:IsA('ImageButton') then
+                if o.ImageTransparency < .95 and purple(o.ImageColor3) then score += 8 end
             end
-        else
-            local slider = findSlider(objects)
-            if slider then
-                lastMeterSeen = now
-                local topY = math.min(meterTop.Y, meterBottom.Y)
-                local bottomY = math.max(meterTop.Y, meterBottom.Y)
-                local tolerance = math.max(4, (bottomY-topY) * 0.035)
-                if not throwing and now-lastThrow > 1.5 and center(slider).Y <= topY+tolerance then
-                    local p = UIS:GetMouseLocation()
-                    if clickXY(math.floor(p.X), math.floor(p.Y)) then
-                        lastThrow = now
-                        throwing = true
-                        status.Text = 'Throw triggered near top of meter.'
-                    end
-                end
-            elseif throwing and now-lastMeterSeen > 2 then
-                -- Still wait for replay; no second throw until result UI appears.
+            if o:IsA('GuiButton') then score += 2 end
+            if o:FindFirstChildOfClass('UICorner') then score += 1 end
+            local n = o.Name:lower()
+            if n:find('circle') or n:find('prompt') or n:find('train') or n:find('click') then score += 3 end
+            -- Don't click broad HUD panels just because they are purple.
+            if score >= 6 and (not bestScore or score > bestScore) then
+                best, bestScore = o, score
             end
         end
     end
-    if trainOn and now-lastTrain > 0.22 then
-        for _, obj in ipairs(objects) do
-            if obj:IsA('GuiButton') and purple(obj.BackgroundColor3)
-                and obj.AbsoluteSize.X >= 15 and obj.AbsoluteSize.X <= 250
-                and obj.AbsoluteSize.Y >= 12 and obj.AbsoluteSize.Y <= 140 then
-                if clickGui(obj) then
-                    lastTrain = now
-                    status.Text = 'Activated purple training prompt.'
-                end
-                break
+    return best
+end
+
+local scanTimer = 0
+connect(RunService.RenderStepped, function(dt)
+    if not alive or (not trainEnabled and not throwEnabled) then return end
+    scanTimer += dt
+    if scanTimer < 1/45 then return end
+    scanTimer = 0
+    local now = os.clock()
+    local objects = gather()
+
+    if throwEnabled then
+        local replay = findReplay(objects)
+        if replay then
+            replayPending = true
+            thrownThisMeter = false
+            meterWasVisible = false
+            lastSliderY = nil
+            if now - lastReplayTry > 1.1 then
+                if queueClick(center(replay), 'Throw Again') then lastReplayTry = now end
             end
+        else
+            local meter = findMeter(objects)
+            if meter then
+                if not meterWasVisible then
+                    thrownThisMeter = false
+                    lastSliderY = nil
+                end
+                meterWasVisible = true
+                replayPending = false
+                local y = center(meter.marker).Y
+                local top = meter.bar.AbsolutePosition.Y
+                local height = meter.bar.AbsoluteSize.Y
+                local distance = (y - top) / height
+                local movingUp = lastSliderY == nil or y <= lastSliderY + 1.5
+                -- Trigger at the top 3.5%, while rising, only once per meter appearance.
+                if not thrownThisMeter and movingUp and distance <= .035
+                    and now - lastThrowTry > 1.4 then
+                    local mouse = UIS:GetMouseLocation()
+                    if queueClick(mouse, 'throw at top') then
+                        lastThrowTry = now
+                        thrownThisMeter = true
+                    end
+                end
+                lastSliderY, lastSliderTime = y, now
+            else
+                meterWasVisible = false
+                lastSliderY = nil
+            end
+        end
+    end
+
+    if trainEnabled then
+        local prompt = findTrainPrompt(objects)
+        if trackedTrain and (not trackedTrain.Parent or not visible(trackedTrain)) then
+            trackedTrain = nil
+            trainClickedAt = 0
+            setStatus('Training prompt disappeared; waiting for next circle.')
+        end
+        if prompt and (not trackedTrain or trackedTrain ~= prompt) then
+            trackedTrain, trainClickedAt = prompt, 0
+        end
+        if trackedTrain and trainClickedAt == 0 and now - lastTrainTry > .3 then
+            if queueClick(center(trackedTrain), 'training circle') then
+                trainClickedAt, lastTrainTry = now, now
+            end
+        elseif trackedTrain and trainClickedAt > 0 and now - trainClickedAt > .8 then
+            -- If still visible, retry. If hidden, wait for next appearance.
+            trainClickedAt = 0
         end
     end
 end)
 
-_G.KHASTIFY_AUTO_TRAIN_THROW_CLEANUP = function()
-    active = false
+_G.KHASTIFY_TRAIN_THROW_STOP = function()
+    alive = false
+    trainEnabled, throwEnabled = false, false
     for _, c in ipairs(connections) do pcall(function() c:Disconnect() end) end
-    if gui then gui:Destroy() end
+    pcall(function() gui:Destroy() end)
 end
-print('[KHASTIFY] Auto Train + Auto Throw V1 loaded')
+print('[KHASTIFY] Auto Train + Auto Throw V3 loaded')
