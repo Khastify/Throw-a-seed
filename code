@@ -1,4 +1,4 @@
--- KHASTIFY // AUTO TRAIN + AUTO THROW V3
+-- KHASTIFY // AUTO TRAIN + AUTO THROW V4
 -- Standalone, GUI-driven automation. Executor mouse APIs may vary.
 local Players = game:GetService('Players')
 local RunService = game:GetService('RunService')
@@ -21,7 +21,7 @@ local function connect(signal, fn)
 end
 
 local gui = Instance.new('ScreenGui')
-gui.Name = 'KhastifyTrainThrowV3'
+gui.Name = 'KhastifyTrainThrowV4'
 gui.IgnoreGuiInset = true
 gui.ResetOnSpawn = false
 gui.DisplayOrder = 9999
@@ -64,10 +64,10 @@ corner(side,17)
 create('Frame',{Position=UDim2.new(1,-18,0,0),Size=UDim2.new(0,18,1,0),BackgroundColor3=C.side,BorderSizePixel=0},side)
 create('Frame',{Position=UDim2.new(1,-1,0,0),Size=UDim2.new(0,1,1,0),BackgroundColor3=C.border,BorderSizePixel=0},side)
 label(side,'KHASTIFY',24,30,140,25,16,true)
-label(side,'auto tools v3',24,56,140,19,11,false,C.muted)
+label(side,'auto tools v4',24,56,140,19,11,false,C.muted)
 label(side,'TRAIN  /  THROW',24,104,140,18,10,true,C.purple)
 label(side,'STANDALONE',24,127,140,18,10,false,C.muted)
-label(side,'V3  •  2026',24,240,140,18,10,false,C.muted)
+label(side,'V4  •  2026',24,240,140,18,10,false,C.muted)
 local main=create('Frame',{
     Name='Content',Position=UDim2.fromOffset(174,0),Size=UDim2.new(1,-174,1,0),
     BackgroundTransparency=1
@@ -141,20 +141,32 @@ stopButton.MouseButton1Click:Connect(function()
     setStatus('Both automations stopped.')
 end)
 
-local dragging,dragStart,panelStart=false,nil,nil
-connect(panel.InputBegan,function(input)
-    if input.UserInputType==Enum.UserInputType.MouseButton1 then
-        local p=UIS:GetMouseLocation()
-        if p.Y<=panel.AbsolutePosition.Y+48 then
-            dragging,dragStart,panelStart=true,p,panel.Position
-        end
+-- Drag from anywhere on the sidebar or the top header of the content area.
+-- Listen globally so TextLabels and other child GUI elements do not swallow drag starts.
+local dragging=false
+local dragStart, panelStart
+local function inRect(p, obj)
+    local xy, sz=obj.AbsolutePosition,obj.AbsoluteSize
+    return p.X>=xy.X and p.X<=xy.X+sz.X and p.Y>=xy.Y and p.Y<=xy.Y+sz.Y
+end
+connect(UIS.InputBegan,function(input,processed)
+    if input.UserInputType~=Enum.UserInputType.MouseButton1 then return end
+    local p=UIS:GetMouseLocation()
+    local overSidebar=inRect(p,side)
+    local overHeader=inRect(p,panel) and p.Y<=panel.AbsolutePosition.Y+49
+    if (overSidebar or overHeader) and not inRect(p,close) then
+        dragging=true
+        dragStart=p
+        panelStart=panel.Position
     end
 end)
 connect(UIS.InputEnded,function(input)
-    if input.UserInputType==Enum.UserInputType.MouseButton1 then dragging=false end
+    if input.UserInputType==Enum.UserInputType.MouseButton1 then
+        dragging=false
+    end
 end)
 connect(UIS.InputChanged,function(input)
-    if dragging and input.UserInputType==Enum.UserInputType.MouseMovement then
+    if dragging and input.UserInputType==Enum.UserInputType.MouseMovement and dragStart then
         local d=UIS:GetMouseLocation()-dragStart
         panel.Position=UDim2.new(panelStart.X.Scale,panelStart.X.Offset+d.X,
             panelStart.Y.Scale,panelStart.Y.Offset+d.Y)
@@ -397,4 +409,4 @@ _G.KHASTIFY_TRAIN_THROW_STOP = function()
     for _, c in ipairs(connections) do pcall(function() c:Disconnect() end) end
     pcall(function() gui:Destroy() end)
 end
-print('[KHASTIFY] Auto Train + Auto Throw V3 loaded')
+print('[KHASTIFY] Auto Train + Auto Throw V4 loaded')
