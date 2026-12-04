@@ -1,4 +1,4 @@
--- KHASTIFY // AUTO TRAIN + AUTO THROW V7
+-- KHASTIFY // AUTO TRAIN + AUTO THROW V8
 -- Standalone, GUI-driven automation. Executor mouse APIs may vary.
 local Players = game:GetService('Players')
 local RunService = game:GetService('RunService')
@@ -14,6 +14,8 @@ local lastThrowTry, lastReplayTry, meterWasVisible = 0, 0, false
 local thrownThisMeter, replayPending = false, false
 local lastSliderY, lastSliderTime = nil, 0
 local lastStatus = ''
+local lastUpgradeTry = 0
+local lastUpgradeSignature = nil
 local connections = {}
 local function connect(signal, fn)
     local c = signal:Connect(fn)
@@ -21,7 +23,7 @@ local function connect(signal, fn)
 end
 
 local gui = Instance.new('ScreenGui')
-gui.Name = 'KhastifyTrainThrowV7'
+gui.Name = 'KhastifyTrainThrowV8'
 gui.IgnoreGuiInset = true
 gui.ResetOnSpawn = false
 gui.DisplayOrder = 9999
@@ -64,10 +66,10 @@ corner(side,17)
 create('Frame',{Position=UDim2.new(1,-18,0,0),Size=UDim2.new(0,18,1,0),BackgroundColor3=C.side,BorderSizePixel=0},side)
 create('Frame',{Position=UDim2.new(1,-1,0,0),Size=UDim2.new(0,1,1,0),BackgroundColor3=C.border,BorderSizePixel=0},side)
 label(side,'KHASTIFY',24,30,140,25,16,true)
-label(side,'auto tools v7',24,56,140,19,11,false,C.muted)
+label(side,'auto tools v8',24,56,140,19,11,false,C.muted)
 label(side,'TRAIN  /  THROW',24,104,140,18,10,true,C.purple)
 label(side,'STANDALONE',24,127,140,18,10,false,C.muted)
-label(side,'V7  •  2026',24,240,140,18,10,false,C.muted)
+label(side,'V8  •  2026',24,240,140,18,10,false,C.muted)
 local main=create('Frame',{
     Name='Content',Position=UDim2.fromOffset(174,0),Size=UDim2.new(1,-174,1,0),
     BackgroundTransparency=1
@@ -279,6 +281,71 @@ local function findReplay(objects)
     end
 end
 
+-- Upgrade notification detection. Only acts while Auto Train is enabled.
+-- Uses the game's own affordability notification; never opens Robux purchase prompts.
+local function normalizedText(o)
+    if o:IsA('TextLabel') or o:IsA('TextButton') then
+        return o.Text:lower():gsub('%s+', ' ')
+    end
+    return ''
+end
+local function upgradeNotification(objects)
+    local viewport = workspace.CurrentCamera and workspace.CurrentCamera.ViewportSize
+    if not viewport then return nil end
+    local topLimit = viewport.Y * .34
+    local candidates = {}
+    for _, obj in ipairs(objects) do
+        local t = normalizedText(obj)
+        if t ~= '' and center(obj).Y < topLimit then
+            local upgradeWords = t:find('pull.up') or t:find('pull up')
+                or t:find('new bar') or t:find('better bar')
+            local readyWords = t:find('afford') or t:find('available')
+                or t:find('unlock') or t:find('upgrade') or t:find('buy')
+                or t:find('purchase') or t:find('new ')
+            local negative = t:find('not enough') or t:find("can't afford")
+                or t:find('cannot afford') or t:find('robux')
+                or t:find('insufficient')
+            if upgradeWords and readyWords and not negative then
+                candidates[#candidates+1] = obj
+            end
+        end
+    end
+    for _, labelObj in ipairs(candidates) do
+        -- Prefer a real buy/upgrade button in the same notification container.
+        local node = labelObj
+        for _ = 1, 4 do
+            if not node.Parent or not node.Parent:IsA('GuiObject') then break end
+            node = node.Parent
+            if center(node).Y > topLimit + 50 then break end
+            local buttons = {}
+            for _, child in ipairs(node:GetDescendants()) do
+                if child:IsA('GuiButton') and visible(child) then
+                    local t = normalizedText(child)
+                    if not (t:find('robux') or t:find('cancel') or t:find('close')) then
+                        if t:find('buy') or t:find('upgrade') or t:find('purchase')
+                            or t:find('unlock') or t:find('claim') then
+                            buttons[#buttons+1] = child
+                        end
+                    end
+                end
+            end
+            if #buttons == 1 then
+                return buttons[1], 'button:' .. tostring(buttons[1].Name)
+            end
+        end
+        -- Some games make the entire banner clickable. Only click a real button.
+        local ancestor = labelObj
+        for _ = 1, 3 do
+            if ancestor:IsA('GuiButton') then
+                return ancestor, 'banner:' .. tostring(ancestor.Name)
+            end
+            ancestor = ancestor.Parent
+            if not ancestor or not ancestor:IsA('GuiObject') then break end
+        end
+    end
+    return nil
+end
+
 -- Find vertical meter by geometry and a moving, white horizontal marker.
 -- We avoid fixed screen coordinates and manual top/bottom calibration.
 local function findMeter(objects)
@@ -426,6 +493,15 @@ connect(RunService.RenderStepped, function(dt)
     end
 
     if trainEnabled then
+        -- The top-of-screen affordability popup triggers the upgrade purchase.
+        -- Cooldown prevents repeated purchases while a banner is still visible.
+        local upgrade, signature = upgradeNotification(objects)
+        if upgrade and now - lastUpgradeTry > 3.5 then
+            if queueClick(center(upgrade), 'pull-up bar upgrade') then
+                lastUpgradeTry = now
+                lastUpgradeSignature = signature
+            end
+        end
         local prompt = findTrainPrompt(objects)
         if trackedTrain and (not trackedTrain.Parent or not visible(trackedTrain)) then
             trackedTrain = nil
