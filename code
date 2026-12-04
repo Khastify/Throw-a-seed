@@ -1,4 +1,4 @@
--- KHASTIFY // AUTO TRAIN + AUTO THROW V5
+-- KHASTIFY // AUTO TRAIN + AUTO THROW V6
 -- Standalone, GUI-driven automation. Executor mouse APIs may vary.
 local Players = game:GetService('Players')
 local RunService = game:GetService('RunService')
@@ -21,7 +21,7 @@ local function connect(signal, fn)
 end
 
 local gui = Instance.new('ScreenGui')
-gui.Name = 'KhastifyTrainThrowV5'
+gui.Name = 'KhastifyTrainThrowV6'
 gui.IgnoreGuiInset = true
 gui.ResetOnSpawn = false
 gui.DisplayOrder = 9999
@@ -64,10 +64,10 @@ corner(side,17)
 create('Frame',{Position=UDim2.new(1,-18,0,0),Size=UDim2.new(0,18,1,0),BackgroundColor3=C.side,BorderSizePixel=0},side)
 create('Frame',{Position=UDim2.new(1,-1,0,0),Size=UDim2.new(0,1,1,0),BackgroundColor3=C.border,BorderSizePixel=0},side)
 label(side,'KHASTIFY',24,30,140,25,16,true)
-label(side,'auto tools v5',24,56,140,19,11,false,C.muted)
+label(side,'auto tools v6',24,56,140,19,11,false,C.muted)
 label(side,'TRAIN  /  THROW',24,104,140,18,10,true,C.purple)
 label(side,'STANDALONE',24,127,140,18,10,false,C.muted)
-label(side,'V5  •  2026',24,240,140,18,10,false,C.muted)
+label(side,'V6  •  2026',24,240,140,18,10,false,C.muted)
 local main=create('Frame',{
     Name='Content',Position=UDim2.fromOffset(174,0),Size=UDim2.new(1,-174,1,0),
     BackgroundTransparency=1
@@ -117,7 +117,7 @@ local trainButton=button('AUTO TRAIN',58,function(b)
     trainEnabled=not trainEnabled
     trackedTrain,trainClickedAt,lastTrainTry=nil,0,0
     styleToggle(b,trainEnabled,'AUTO TRAIN')
-    setStatus(trainEnabled and 'Auto Train: waiting for purple circle.' or 'Auto Train disabled.')
+    setStatus(trainEnabled and 'Auto Train: searching for hand + 2x circle.' or 'Auto Train disabled.')
 end)
 local throwButton=button('AUTO THROW',107,function(b)
     throwEnabled=not throwEnabled
@@ -141,7 +141,7 @@ stopButton.MouseButton1Click:Connect(function()
     setStatus('Both automations stopped.')
 end)
 
--- Reliable direct-input dragging; a transparent header captures the drag gesture.
+-- Dragging uses the current pointer position instead of relying on a GUI InputChanged event.
 local dragHandle=create('TextButton',{
     Name='DragHandle',Position=UDim2.fromOffset(0,0),Size=UDim2.fromOffset(174,96),
     BackgroundTransparency=1,Text='',AutoButtonColor=false,Active=true,ZIndex=20
@@ -151,28 +151,25 @@ local topDrag=create('TextButton',{
     BackgroundTransparency=1,Text='',AutoButtonColor=false,Active=true,ZIndex=20
 },main)
 local dragging=false
-local dragStart, panelStart, dragInput
-local function beginDrag(input)
-    if input.UserInputType~=Enum.UserInputType.MouseButton1 and input.UserInputType~=Enum.UserInputType.Touch then return end
-    dragging=true
-    dragStart=input.Position
-    panelStart=panel.Position
-    dragInput=input
-end
+local dragOrigin, windowOrigin
 for _, handle in ipairs({dragHandle,topDrag}) do
-    connect(handle.InputBegan,beginDrag)
-    connect(handle.InputEnded,function(input)
-        if input.UserInputType==Enum.UserInputType.MouseButton1 or input.UserInputType==Enum.UserInputType.Touch then dragging=false end
+    connect(handle.InputBegan,function(input)
+        if input.UserInputType==Enum.UserInputType.MouseButton1 or input.UserInputType==Enum.UserInputType.Touch then
+            dragging=true
+            dragOrigin=UIS:GetMouseLocation()
+            windowOrigin=panel.Position
+        end
     end)
 end
 connect(UIS.InputEnded,function(input)
     if input.UserInputType==Enum.UserInputType.MouseButton1 or input.UserInputType==Enum.UserInputType.Touch then dragging=false end
 end)
-connect(UIS.InputChanged,function(input)
-    if not dragging or not dragStart then return end
-    if input.UserInputType~=Enum.UserInputType.MouseMovement and input.UserInputType~=Enum.UserInputType.Touch then return end
-    local d=input.Position-dragStart
-    panel.Position=UDim2.new(panelStart.X.Scale,panelStart.X.Offset+d.X,panelStart.Y.Scale,panelStart.Y.Offset+d.Y)
+connect(RunService.RenderStepped,function()
+    if not dragging then return end
+    if not UIS:IsMouseButtonPressed(Enum.UserInputType.MouseButton1) then dragging=false;return end
+    local delta=UIS:GetMouseLocation()-dragOrigin
+    panel.Position=UDim2.new(windowOrigin.X.Scale,windowOrigin.X.Offset+delta.X,
+        windowOrigin.Y.Scale,windowOrigin.Y.Offset+delta.Y)
 end)
 close.MouseButton1Click:Connect(function()
     if type(_G.KHASTIFY_TRAIN_THROW_STOP)=='function' then _G.KHASTIFY_TRAIN_THROW_STOP() end
@@ -221,8 +218,9 @@ local function safePoint(pos)
     local size=workspace.CurrentCamera and workspace.CurrentCamera.ViewportSize
     return size and pos.X >= 12 and pos.Y >= 12 and pos.X < size.X-12 and pos.Y < size.Y-12
 end
+local inOurPanel
 local function clickAt(pos)
-    if not safePoint(pos) then return false, 'unsafe screen position' end
+    if not safePoint(pos) or inOurPanel(pos) then return false, 'unsafe screen position' end
     local x,y = math.floor(pos.X), math.floor(pos.Y)
     if type(mousemoveabs) == 'function' and type(mouse1press) == 'function' and type(mouse1release) == 'function' then
         local ok = pcall(function()
@@ -251,7 +249,7 @@ local function clickAt(pos)
 end
 local clickBusy = false
 local function queueClick(pos, what)
-    if clickBusy or not safePoint(pos) then return false end
+    if clickBusy or not safePoint(pos) or inOurPanel(pos) then return false end
     clickBusy = true
     task.spawn(function()
         local ok, method = clickAt(pos)
@@ -315,31 +313,56 @@ local function findMeter(objects)
     return best
 end
 
+-- Target the pull-up QTE: a large purple circular hand icon, with a nearby "2x" label.
+-- Do not infer the target from purple color alone: score its shape, location,
+-- nearby 2x text, and the image/button hierarchy.
+inOurPanel = function(pos)
+    local p,sz=panel.AbsolutePosition,panel.AbsoluteSize
+    return pos.X>=p.X-12 and pos.X<=p.X+sz.X+12
+       and pos.Y>=p.Y-12 and pos.Y<=p.Y+sz.Y+12
+end
+local function isPurplePrompt(o)
+    local s=o.AbsoluteSize
+    if s.X<65 or s.X>155 or s.Y<65 or s.Y>155 then return false end
+    local ratio=s.X/math.max(s.Y,1)
+    if ratio<.77 or ratio>1.3 then return false end
+    local cp=center(o)
+    if not safePoint(cp) or inOurPanel(cp) then return false end
+    local view=workspace.CurrentCamera and workspace.CurrentCamera.ViewportSize
+    if not view then return false end
+    -- Pull-up prompt is around the player's torso, not the HUD corners.
+    if cp.X<view.X*.23 or cp.X>view.X*.82 or cp.Y<view.Y*.16 or cp.Y>view.Y*.78 then return false end
+    return true
+end
 local function findTrainPrompt(objects)
-    local best, bestScore
-    for _, o in ipairs(objects) do
-        local s = o.AbsoluteSize
-        local ratio = s.X / math.max(s.Y,1)
-        if s.X >= 18 and s.X <= 165 and s.Y >= 18 and s.Y <= 165
-            and ratio >= .62 and ratio <= 1.55 then
-            local score = 0
-            if o.BackgroundTransparency < .95 and purple(o.BackgroundColor3) then score += 6 end
+    local best,bestScore=nil,-1
+    local badges={}
+    for _,o in ipairs(objects) do
+        if (o:IsA('TextLabel') or o:IsA('TextButton')) then
+            local t=o.Text:lower():gsub('%s+','')
+            if t=='2x' or t=='x2' then badges[#badges+1]=center(o) end
+        end
+    end
+    for _,o in ipairs(objects) do
+        if isPurplePrompt(o) then
+            local score=0
+            local name=o.Name:lower()
+            if o.BackgroundTransparency<.9 and purple(o.BackgroundColor3) then score+=5 end
             if o:IsA('ImageLabel') or o:IsA('ImageButton') then
-                if o.ImageTransparency < .95 and purple(o.ImageColor3) then score += 8 end
+                if o.ImageTransparency<.95 then score+=2 end
+                if purple(o.ImageColor3) then score+=5 end
             end
-            if o:IsA('GuiButton') then score += 2 end
-            if o:FindFirstChildOfClass('UICorner') then score += 1 end
-            local n = o.Name:lower()
-            if n:find('circle') or n:find('prompt') or n:find('train') or n:find('click') then score += 3 end
-            -- Don't click broad HUD panels just because they are purple.
-            -- Reject offscreen, origin, or generic static HUD candidates.
+            if o:IsA('GuiButton') then score+=1 end
+            if o:FindFirstChildOfClass('UICorner') then score+=1 end
+            if name:find('click') or name:find('tap') or name:find('train') or name:find('qte') then score+=3 end
             local cp=center(o)
-            local candidateName=n:find('circle') or n:find('prompt') or n:find('train') or n:find('click')
-            local hasImage=o:IsA('ImageLabel') or o:IsA('ImageButton')
-            if safePoint(cp) and score >= 8 and (hasImage or candidateName)
-                and (not bestScore or score > bestScore) then
-                best, bestScore = o, score
+            local badgeNearby=false
+            for _,badge in ipairs(badges) do
+                if (badge-cp).Magnitude<o.AbsoluteSize.X*.9 then badgeNearby=true;break end
             end
+            if badgeNearby then score+=12 end
+            -- A prompt must have strong evidence, not merely be purple.
+            if score>=12 and score>bestScore then best,bestScore=o,score end
         end
     end
     return best
@@ -400,7 +423,7 @@ connect(RunService.RenderStepped, function(dt)
         if trackedTrain and (not trackedTrain.Parent or not visible(trackedTrain)) then
             trackedTrain = nil
             trainClickedAt = 0
-            setStatus('Training prompt disappeared; waiting for next circle.')
+            setStatus('Training circle cleared; waiting for next prompt.')
         end
         if prompt and (not trackedTrain or trackedTrain ~= prompt) then
             trackedTrain, trainClickedAt = prompt, 0
@@ -422,4 +445,4 @@ _G.KHASTIFY_TRAIN_THROW_STOP = function()
     for _, c in ipairs(connections) do pcall(function() c:Disconnect() end) end
     pcall(function() gui:Destroy() end)
 end
-print('[KHASTIFY] Auto Train + Auto Throw V5 loaded')
+print('[KHASTIFY] Auto Train + Auto Throw V6 loaded')
